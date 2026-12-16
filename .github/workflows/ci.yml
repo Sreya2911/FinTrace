@@ -1,0 +1,148 @@
+name: FinTrace CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fintrace-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FINTRACE_AI_ENABLED: '0'
+  FINTRACE_SANDBOX_ENABLED: '0'
+
+jobs:
+  python:
+    name: Python regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+      - run: python -B -W error::ResourceWarning -m unittest discover -s tests -v
+
+  javascript:
+    name: JavaScript regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --test tests/test_frontend.cjs
+
+  native-ml:
+    name: Native Isolation Forest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Fit and report held-out metrics
+        run: |
+          python -B -c 'import json; from anomaly_model import fit; print(json.dumps(fit()[2], indent=2))'
+          PYTHONPATH=tests python -B -m unittest -v test_phase3.BoundaryTests.test_model_metadata_heldout_metrics_and_independent_insufficient_evidence
+
+  syntax:
+    name: Python syntax
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+      - run: git ls-files -z '*.py' | xargs -0 -r python -m py_compile
+
+  dependencies:
+    name: Dependency vulnerability audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+          cache: pip
+      - run: python -m pip install pip-audit
+      - run: python -m pip_audit --strict --requirement requirements.txt
+
+  secrets:
+    name: Repository secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan Git history with redacted output
+        run: |
+          docker run --rm -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --log-opts=--all --redact=100 --no-banner
+
+  readme:
+    name: README links and images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+      - run: python -B .github/scripts/check_readme.py
+
+  public-smoke:
+    name: Public-demo Chromium smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Run the fixture app and exercise the public browser workflow
+        env:
+          FINTRACE_PUBLIC_DEMO: '1'
+          FINTRACE_BROWSER_PUBLIC: '1'
+        run: |
+          db_dir=$(mktemp -d)
+          python -B app.py --public-demo --host 127.0.0.1 --port 8011 --db "$db_dir/demo.db" > "$db_dir/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -rf "$db_dir"' EXIT
+          if ! curl --fail --silent --show-error --retry 10 --retry-connrefused --max-time 3 http://127.0.0.1:8011/healthz; then
+            cat "$db_dir/server.log"
+            exit 1
+          fi
+          node tests/browser_smoke.cjs http://127.0.0.1:8011 "$(command -v google-chrome)"
+          PYTHONPATH=tests python -B -m unittest -v test_phase3.BoundaryTests.test_public_demo_http_cookie_origin_reset_and_isolation
