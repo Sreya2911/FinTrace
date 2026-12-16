@@ -1,0 +1,6 @@
+reference,recipient,expected_credit,expected_debit,principal,fee,tax
+TX-001,Supplier One,1000,1010,1000,10,0
+TX-002,Supplier Two,1000,1010,1000,10,0
+TX-003,Supplier Three,500,510,500,10,0
+TX-004,Supplier Four,900,910,900,10,0
+TX-005,Supplier Five,250,260,250,10,0

@@ -1,0 +1,7 @@
+reference,recipient,credit,debit,settlement_hours,principal,fee,tax
+TX-001,Supplier One,1000,1010,12,1000,10,0
+TX-002,Supplier Two,1000,1010,48,1000,10,0
+TX-003,Supplier Three,450,510,12,500,10,0
+TX-005,Supplier Five,250,260,8,250,10,0
+TX-005,Supplier Five,250,260,9,250,10,0
+TX-006,Supplier Six,200,210,8,200,10,0

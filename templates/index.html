@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FinTrace | Payment assurance sandbox</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+  <script defer src="/ops.js"></script>
+  <script defer src="/phase3.js"></script>
+</head>
+<body>
+<div class="shell">
+  <aside>
+    <a class="brand" href="#overview"><span class="mark">F</span><span>FinTrace<small>PAYMENT OPERATIONS</small></span></a>
+    <div class="navlabel">WORKSPACE</div>
+    <nav aria-label="Workspace">
+      <button data-page="overview" class="active" aria-current="page">◫ <span>Overview</span></button>
+      <button data-page="spend">◇ <span>SpendControl</span></button>
+      <button data-page="route">↗ <span>PayRoute</span></button>
+      <button data-page="reconcile">≋ <span>PayReconcile</span></button>
+      <button data-page="replay">↻ <span>PaySim</span></button>
+      <button data-page="transactions">≡ <span>Transactions</span></button>
+      <button data-page="settings">⚙ <span>Settings</span></button>
+      <button data-page="assistant"><span>Assistant</span></button>
+      <button data-page="anomalies"><span>Anomalies</span></button>
+      <button data-page="history">◷ <span>History</span></button>
+    </nav>
+    <div class="asidefoot"><span class="dot"></span> Local sandbox<br><small>Synthetic supplier payments</small></div>
+  </aside>
+  <main>
+    <header>
+      <span>Workspace <b>/</b> <span id="breadcrumb">Overview</span></span>
+      <span class="tag"><span class="dot"></span> Simulation mode</span>
+    </header>
+    <div id="error" role="alert" hidden></div>
+    <div id="public-controls" class="panel" hidden><p>Private fixture session · Synthetic data only</p><button class="secondary" id="reset-public" type="button">Reset this demo session</button></div>
+
+    <section id="overview" class="page">
+      <div class="intro">
+        <div><h1>Payment lifecycle</h1><p>Follow a supplier payment from original authorization to settlement evidence.</p></div>
+        <button class="secondary" id="reset" type="button">Reset inputs</button>
+      </div>
+      <div id="ops-overview"></div>
+      <div class="panel">
+        <h2>New payment simulation</h2>
+        <form id="sim-form">
+          <div class="fields">
+            <label>Scenario<select id="scenario" aria-describedby="scenario-detail" required></select></label>
+            <label>Approved recipient<input id="recipient" value="Supplier One" required maxlength="100"></label>
+            <label>Exact credit (₹)<input id="amount" type="number" min="0.01" max="1000000" step="0.01" value="1000" required></label>
+            <label>Maximum total debit (₹)<input id="cap" type="number" min="0.01" max="1000000" step="0.01" value="1020" required></label>
+            <label>Settlement deadline (hours)<input id="deadline" type="number" min="1" max="720" value="24" required></label>
+            <label>Requested recipient (optional)<input id="request-recipient" placeholder="Use scenario default" maxlength="100"></label>
+            <label>Requested amount (₹, optional)<input id="request-amount" type="number" min="0.01" max="1000000" step="0.01" placeholder="Use approved amount"></label>
+          </div>
+          <p id="scenario-detail"></p>
+          <button class="primary" type="submit" disabled>Run end-to-end simulation <span>→</span></button>
+          <span id="sim-pending" class="pending" role="status"></span>
+        </form>
+      </div>
+      <div id="sim-result" aria-live="polite"><div class="empty">Run a scenario to inspect its payment lifecycle.</div></div>
+    </section>
+
+    <section id="spend" class="page" hidden>
+      <div class="intro"><div><h1>SpendControl</h1><p>Test a supplier payment request against the original mandate.</p></div></div>
+      <div id="ops-spend"></div>
+      <div class="panel">
+        <form id="auth-form">
+          <div class="fields">
+            <label>Approved recipient<input id="a-recipient" value="Supplier One" maxlength="100" required></label>
+            <label>Approved credit (₹)<input id="a-amount" type="number" min="0.01" max="1000000" step="0.01" value="1000" required></label>
+            <label>Maximum debit (₹)<input id="a-cap" type="number" min="0.01" max="1000000" step="0.01" value="1020" required></label>
+            <label>Deadline (hours)<input id="a-deadline" type="number" min="1" max="720" value="24" required></label>
+            <label>Requested recipient<input id="a-request" value="Supplier One" maxlength="100" required></label>
+            <label>Requested credit (₹)<input id="a-request-amount" type="number" min="0.01" max="1000000" step="0.01" value="1000" required></label>
+          </div>
+          <button class="primary" type="submit">Check authorization →</button>
+          <span id="auth-pending" class="pending" role="status"></span>
+        </form>
+      </div>
+      <div id="auth-result" aria-live="polite"></div>
+    </section>
+
+    <section id="route" class="page" hidden>
+      <div class="intro"><div><h1>PayRoute</h1><p>Compare provider quotes before payment submission.</p></div></div>
+      <div id="ops-route"></div>
+      <div class="panel">
+        <form id="route-form">
+          <div class="fields">
+            <label>Exact credit (₹)<input id="r-amount" type="number" min="0.01" max="1000000" step="0.01" value="1000" required></label>
+            <label>Maximum debit (₹)<input id="r-cap" type="number" min="0.01" max="1000000" step="0.01" value="1020" required></label>
+            <label>Deadline (hours)<input id="r-deadline" type="number" min="1" max="720" value="24" required></label>
+          </div>
+          <h2>Provider quotes</h2>
+          <div id="provider-inputs"></div>
+          <button class="primary" type="submit" disabled>Evaluate routes →</button>
+          <span id="route-pending" class="pending" role="status"></span>
+        </form>
+      </div>
+      <div id="route-result" aria-live="polite"></div>
+    </section>
+
+    <section id="reconcile" class="page" hidden>
+      <div class="intro">
+        <div><h1>PayReconcile</h1><p>Compare gateway quotes, settlement evidence and independent approvals by transaction reference.</p></div>
+        <button class="secondary" id="load-samples" type="button">Load sample data</button>
+      </div>
+      <div id="ops-reconcile"></div>
+      <div class="panel">
+        <form id="recon-form">
+          <div class="csvgrid">
+            <div>
+              <label>Gateway quotes (CSV)<input id="gateway-file" type="file" accept=".csv,text/csv"></label>
+              <label><span>Paste gateway CSV · <a href="/samples/gateway.csv" download>Sample</a></span>
+                <textarea id="gateway-csv" rows="7" required placeholder="reference,recipient,expected_credit,expected_debit,principal,fee,tax"></textarea>
+              </label>
+            </div>
+            <div>
+              <label>Settlement evidence (CSV)<input id="bank-file" type="file" accept=".csv,text/csv"></label>
+              <label><span>Paste settlement CSV · <a href="/samples/settlement.csv" download>Sample</a></span>
+                <textarea id="bank-csv" rows="7" required placeholder="reference,recipient,credit,debit,settlement_hours,principal,fee,tax"></textarea>
+              </label>
+            </div>
+            <div>
+              <label>Original approvals (CSV, optional)<input id="intent-file" type="file" accept=".csv,text/csv"></label>
+              <label><span>Paste approval CSV · <a href="/samples/approved-intent.csv" download>Sample</a></span>
+                <textarea id="intent-csv" rows="7" placeholder="reference,recipient,amount,max_debit,deadline_hours"></textarea>
+              </label>
+            </div>
+          </div>
+          <p>Use rupees in CSVs. Intent stays unverified without an independent approval or sufficient settlement evidence.</p>
+          <button class="primary" type="submit">Reconcile records →</button>
+          <span id="recon-pending" class="pending" role="status"></span>
+        </form>
+      </div>
+      <div id="recon-result" aria-live="polite"></div>
+    </section>
+
+    <section id="replay" class="page" hidden>
+      <div class="intro">
+        <div><h1>PaySim</h1><p>Test future payout strategies and replay historical fixture decisions.</p></div>
+        <button class="secondary" data-goto="overview" type="button">New simulation</button>
+      </div>
+      <div id="ops-sim"></div>
+      <div id="replay-result" class="empty">Run a payment simulation or load one from history first.</div>
+    </section>
+
+    <section id="assistant" class="page" hidden>
+      <div class="intro"><div><h1>FinTrace Assistant</h1><p>Prepare draft intent or inspect synthetic payout records.</p></div></div>
+      <div class="panel" id="assistant-content"></div>
+    </section>
+    <section id="anomalies" class="page" hidden>
+      <div class="intro"><div><h1>Anomaly review</h1><p>Review unusual observations from saved reconciliation reports.</p></div></div>
+      <div class="panel" id="anomaly-content"></div>
+    </section>
+    <section id="transactions" class="page" hidden>
+      <div class="intro"><div><h1>Transactions</h1><p>Inspect authorizations, payout attempts, and evidence timelines.</p></div></div>
+      <div id="ops-transactions"></div>
+    </section>
+    <section id="settings" class="page" hidden>
+      <div class="intro"><div><h1>Settings</h1><p>Manage organization access, policies, beneficiaries, and invoices.</p></div></div>
+      <div id="ops-settings"></div>
+      <div class="panel"><h2>Integration status</h2><div id="integration-status"></div></div>
+    </section>
+
+    <section id="history" class="page" hidden>
+      <div class="intro">
+        <div><h1>Simulation history</h1><p>Inspect the last 100 integrated runs saved locally.</p></div>
+        <button id="refresh" class="secondary" type="button">Refresh</button>
+      </div>
+      <div class="panel" id="history-result" aria-live="polite"></div>
+    </section>
+    <footer>FinTrace · Educational financial infrastructure sandbox. Use synthetic payment data only.</footer>
+  </main>
+</div>
+</body>
+</html>

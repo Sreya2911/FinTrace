@@ -1,0 +1,2 @@
+transaction,provider_reference,invoice,beneficiary,amount,currency,timestamp,fee,tax,entry
+1,submission-demo,INV-DEMO-001,demo-supplier,1000,INR,2026-12-16T13:00:00+00:00,10,0,payment

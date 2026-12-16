@@ -1,0 +1,2 @@
+transaction,invoice,beneficiary,amount,currency,timestamp
+1,INV-DEMO-001,demo-supplier,1000,INR,2026-12-16T12:00:00+00:00

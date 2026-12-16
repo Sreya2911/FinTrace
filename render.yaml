@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: fintrace-demo
+    runtime: python
+    plan: free
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      python -B -c "import json; from anomaly_model import fit; print('FINTRACE_ML_VERIFICATION ' + json.dumps(fit()[2], sort_keys=True))"
+    startCommand: python -B app.py --public-demo
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.10
+      - key: FINTRACE_HOST
+        value: 0.0.0.0
+      - key: FINTRACE_DB
+        value: /tmp/fintrace-public-demo.db
+      - key: FINTRACE_SIGNING_KEY
+        generateValue: true
+      - key: FINTRACE_PUBLIC_DEMO
+        value: "1"
+      - key: FINTRACE_AI_ENABLED
+        value: "0"
+      - key: FINTRACE_SANDBOX_ENABLED
+        value: "0"
