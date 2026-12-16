@@ -11,7 +11,7 @@ import socket
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -194,8 +194,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/healthz":
             try:
-                with transaction(DB) as conn:
-                    conn.execute("SELECT 1")
+                uri = Path(DB).resolve().as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(uri, uri=True, timeout=10)) as conn:
+                    if self.public_mode:
+                        conn.execute("SELECT token_hash, expires FROM public_sessions LIMIT 0")
+                        conn.execute("SELECT session, key, payload_hash, run, result FROM public_runs LIMIT 0")
+                    else:
+                        conn.execute("SELECT 1")
             except sqlite3.Error:
                 return self.send({"status": "unavailable"}, 503)
             return self.send({"status": "ok"})
@@ -212,7 +217,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history":
             if self.public_mode:
                 try:
-                    return self.send(public_demo.history(DB, public_demo.cookie_token(self.headers.get("Cookie"))))
+                    token = public_demo.bound_token(self.headers.get("Cookie"), self.headers.get("X-FinTrace-Demo-Binding"))
+                    return self.send(public_demo.history(DB, token))
                 except Problem as error:
                     return self.send({"error": str(error)}, error.status)
             if not self.legacy_history:
@@ -252,15 +258,17 @@ class Handler(BaseHTTPRequestHandler):
                 public_demo.assert_same_origin(self.headers.get("Origin"), self.headers.get("Host"))
                 if path in ("/api/public-demo/session", "/api/public-demo/reset"):
                     self.limit("public-session", 12)
-                    token = public_demo.begin(DB, public_demo.cookie_token(self.headers.get("Cookie")),
+                    prior_token = public_demo.cookie_token(self.headers.get("Cookie"))
+                    token = public_demo.begin(DB, prior_token,
                                               reset=path.endswith("/reset"))
-                    return self.send({"status": "ready"}, cookie=public_demo.cookie_value(token))
+                    return self.send({"status": "ready", "resumed": token == prior_token,
+                                      "binding": public_demo.session_binding(token)}, cookie=public_demo.cookie_value(token))
             if path.startswith("/api/v2/"):
                 return self.serve_operations("POST", path, data)
             if path == "/api/simulate":
                 if self.public_mode:
-                    return self.send(public_demo.simulate_run(DB, public_demo.cookie_token(self.headers.get("Cookie")),
-                                                             data, simulate, REQUEST_KEY))
+                    token = public_demo.bound_token(self.headers.get("Cookie"), self.headers.get("X-FinTrace-Demo-Binding"))
+                    return self.send(public_demo.simulate_run(DB, token, data, simulate, REQUEST_KEY))
                 if not self.legacy_history:
                     return self.send({"error": "Unscoped legacy simulation is local-only"}, 403)
                 result = save_simulation(data)

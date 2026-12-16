@@ -41,6 +41,10 @@ $env:FINTRACE_DEMO_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host
 1. Sign in to `synthetic-demo` as `requester`, open **Assistant** and choose the sample ₹1,000 invoice. Ask for a ₹1,000 credit, a ₹1,025 debit cap, a ₹25 fee cap and a specific future UTC deadline. Choose **Extract for review**. Confirm that **Structured output** shows `amount` 100000, `max_debit` 102500 and `max_fees` 2500 in paise, plus the specified deadline.
 2. Enter “Show recent transaction history” in **Synthetic question**, then select **Ask FinTrace**. A successful tool call shows **Model explanation with backend references** and `kind: "recorded_history"` under **Structured output**. A fresh workspace can return an empty `records` list. Existing synthetic payments can also supply `payment:` evidence references.
 
+### Verify populated Gemini history privately
+
+Use the masked local setup above and a disposable database. As the requester, create a synthetic draft against the sample invoice and record its displayed payment ID, state and amount. Keep it as a draft. Ask “Show recent transaction history” and compare **Structured output** against the local Transactions view. Check that the expected ID, state and amount are present, and that the evidence includes the corresponding `payment:` reference. Separately compare the generated explanation with the structured rows. A grounded response records a successful backend tool call. Its prose still requires review. This procedure requires a configured private Gemini key. Multi-requester and cross-organization isolation are covered by local mocked regression tests. On December 17, 2026, populated-history retrieval was also verified through genuine Gemini API calls for two requesters and a same-organization finance identity. The separate organization's records were checked locally and remained excluded from the live responses. See the [traceability matrix](REQUIREMENTS_TRACEABILITY.md) for results and limitations.
+
 ### Enter Cashfree credentials locally
 
 Select a verified test beneficiary in the Cashfree Payouts sandbox, or register one using the official sandbox example account `1223334444` and IFSC `HDFC0000001`. In FinTrace, sign in as `finance`, add and verify a local synthetic alias such as `sbx-test-supplier`, and record the version shown in Settings. Stop the private app with Ctrl+C. Enter the values through masked prompts in the same PowerShell window so the app retains the existing signing key and demo password. [Cashfree sandbox beneficiary example](https://www.cashfree.com/docs/api-reference/payouts/v2/beneficiary-v2/create-beneficiary-v2)
@@ -109,11 +113,11 @@ The [public FinTrace demo](https://fintrace-hg7i.onrender.com/) runs on a manual
 
 Render’s Free filesystem is ephemeral. Anonymous SQLite demo records can reset on restart, spin-down or redeploy. The first request after idle time may wait for a cold start. [Render Free web services](https://render.com/docs/free)
 
-The browser script exercises both viewport sizes and creates and resets its own fixture session.
+The browser script exercises both viewport sizes, intentionally drops its own session cookie, verifies the reset notice, and resets its own fixture session. Chromium diagnostics identify startup, port-file discovery, DevTools HTTP, WebSocket, or application assertions. They retain selected browser diagnostics and omit raw browser output.
 
 ```powershell
 $env:FINTRACE_BROWSER_PUBLIC = '1'
 node tests/browser_smoke.cjs https://fintrace-hg7i.onrender.com 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 ```
 
-The public mode serves fixture workflows only. Its anonymous session cookie is HttpOnly, Secure and SameSite Strict. Sessions expire after two hours, with 400 live sessions and 24 saved runs per session. Render's public instance uses a separate temporary database.
+Public readiness checks read the expected columns in the public session and run tables and respond with a generic status. Reload or reset after session loss, then explicitly submit a new run. The browser keeps a pending request key after an uncertain outcome within a resumed session. The public mode serves fixture workflows only. Its anonymous session cookie is HttpOnly, Secure and SameSite Strict. Sessions expire after two hours, with 400 live sessions and 24 saved runs per session. Render's public instance uses a separate temporary database.
