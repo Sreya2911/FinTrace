@@ -8,6 +8,8 @@ FinTrace models outbound supplier payments from authorization through routing an
 
 [![Release](https://img.shields.io/badge/Release-v1.0.0-2ea44f?style=flat-square)](https://github.com/Sreya2911/FinTrace/releases/tag/v1.0.0)
 
+[![Main CI](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml?query=branch%3Amain) [![Develop CI](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml?query=branch%3Adevelop)
+
 [Open the live demo](https://fintrace-hg7i.onrender.com/) · [Service health](https://fintrace-hg7i.onrender.com/healthz) · [Setup and deployment](DEPLOYMENT.md)
 
 ![FinTrace overview showing matched amounts and a missed settlement deadline](docs/readme-images/overview.png)
