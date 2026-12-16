@@ -6,6 +6,8 @@ FinTrace models outbound supplier payments from authorization through routing an
 
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black) ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white) ![Render](https://img.shields.io/badge/Render-000000?logo=render&logoColor=white)
 
+[![Release](https://img.shields.io/badge/Release-v1.0.0-2ea44f?style=flat-square)](https://github.com/Sreya2911/FinTrace/releases/tag/v1.0.0)
+
 [Open the live demo](https://fintrace-hg7i.onrender.com/) · [Service health](https://fintrace-hg7i.onrender.com/healthz) · [Setup and deployment](DEPLOYMENT.md)
 
 ![FinTrace overview showing matched amounts and a missed settlement deadline](docs/readme-images/overview.png)
