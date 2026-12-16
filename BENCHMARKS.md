@@ -31,4 +31,20 @@ For 50,000 normal requests, adaptive delivered 21 more payments than lowest cost
 
 ## Isolation Forest evaluation
 
-Windows Application Control blocked Scikit-learn's compiled `_isfinite` module in both local runs. The Phase 4 Windows Code Integrity log records enforcement for that module (events 3033 and 3077). Local checks cover split generation and metric arithmetic. Held-out precision, recall, F1, confusion matrix and native scoring throughput await a successful compatible run. The [deployment guide](DEPLOYMENT.md) describes how the Render Linux build records the held-out evaluation.
+The existing Render Linux service ran the native model in its build. The operator provided the build log results for Scikit-learn **1.10.0** on `fintrace-synthetic-observations-v1`. The existing Isolation Forest used 120 estimators and up to 256 samples per tree. It fit on 1,800 synthetic normal observations, selected a threshold on a separate 600-observation calibration split, then evaluated once on 1,000 held-out synthetic observations. The split seeds were 8103, 8104 and 8105.
+
+| Held-out metric | Result |
+| --- | ---: |
+| Precision | 0.348315 |
+| Recall | 0.590476 |
+| F1 | 0.438163 |
+| Applied anomaly score threshold | 0.5266527914628243 |
+
+| Actual label | Predicted normal | Predicted anomaly |
+| --- | ---: | ---: |
+| Normal | 779 true negatives | 116 false positives |
+| Anomaly | 43 false negatives | 62 true positives |
+
+Precision, recall and F1 agree with the confusion matrix. Only 62 of 178 flags were correct, and the model missed 43 of the 105 labeled anomalies. Predictive performance is weak even on this synthetic dataset. Keep flags as a manual review signal and keep financial and intent verdicts tied to independent evidence. Performance on real transactions is unknown.
+
+The build logged `elapsed_ms=158.89` for the model fit, calibration, held-out evaluation and feature reference summaries in one process. Dedicated native scoring throughput has yet to be measured. Windows Application Control still blocks Scikit-learn's compiled `_isfinite` module locally (Code Integrity events 3033 and 3077).

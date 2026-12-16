@@ -38,8 +38,8 @@ $env:FINTRACE_DEMO_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host
 & .\.venv-phase3\Scripts\python.exe -B app.py --host 127.0.0.1 --port 8011 --db fintrace-phase4-local.db --demo
 ```
 
-1. Sign in to `synthetic-demo` as `requester`. Open **Assistant** and choose the sample ₹1,000 invoice. Ask for a ₹1,000 credit, a ₹1,025 debit cap, a ₹25 fee cap and a specific future UTC deadline. Verify that the returned structured fields match the instruction and that review is required.
-2. Enter “Show recent transaction history” in **Synthetic question**, then select **Ask FinTrace**. Verify that the response includes the transaction-history tool reference. Use the reference and the matching local data to distinguish tool calling from a prose-only answer.
+1. Sign in to `synthetic-demo` as `requester`, open **Assistant** and choose the sample ₹1,000 invoice. Ask for a ₹1,000 credit, a ₹1,025 debit cap, a ₹25 fee cap and a specific future UTC deadline. Choose **Extract for review**. Confirm that **Structured output** shows `amount` 100000, `max_debit` 102500 and `max_fees` 2500 in paise, plus the specified deadline.
+2. Enter “Show recent transaction history” in **Synthetic question**, then select **Ask FinTrace**. A successful tool call shows **Model explanation with backend references** and `kind: "recorded_history"` under **Structured output**. A fresh workspace can return an empty `records` list. Existing synthetic payments can also supply `payment:` evidence references.
 
 ### Enter Cashfree credentials locally
 
@@ -97,22 +97,23 @@ python -B -m unittest discover -s tests -p test_phase3.py -v
 python -B benchmarks.py --sizes 1000 10000 50000
 ```
 
-The Free Render build also runs the existing native model fit and emits a `FINTRACE_ML_VERIFICATION` JSON line with held-out results. Record that line from a successful build to verify the native evaluation. The Windows runtime and the hosted fixture demo continue to use the existing application boundaries.
+The existing Free Render Web Service runs the native model fit at build time and emits a `FINTRACE_ML_VERIFICATION` JSON line. The Phase 4 build successfully measured held-out precision, recall and F1 on Linux. See the [evaluation and limitations](BENCHMARKS.md#isolation-forest-evaluation). The public demo keeps its fixture workflows.
 
-## GitHub and Render preparation
+## Existing Free Render service
 
-Use the authorized GitHub repository. Review staged filenames and content for credentials, local databases, virtual environments, caches, and backup files. Store service secrets through the hosting dashboard or the process environment.
+The [public FinTrace demo](https://fintrace-hg7i.onrender.com/) runs on a manually configured Render Web Service connected to the FinTrace GitHub repository. The operator reported a 49.1-second deployment. Use the existing service for updates. [render.yaml](render.yaml) records the matching configuration.
 
-1. In Render, choose **New → Blueprint**. Authorize the GitHub connection for the FinTrace repository and select the branch containing `render.yaml`.
-2. Review the Blueprint before applying it. It must show one **Free** Python web service with no disk, database service or paid add-ons. Use the Blueprint's build command and `python -B app.py --public-demo` start command. Render supplies `PORT` and checks `/healthz`. The service generates its signing key. Keep `FINTRACE_AI_ENABLED=0` and `FINTRACE_SANDBOX_ENABLED=0` and leave integration credentials unset. [Render Blueprint plan](https://render.com/docs/blueprint-spec#plan)
-3. Once the deploy is live, collect its HTTPS URL and the `FINTRACE_ML_VERIFICATION` line. Check `/healthz`, desktop and mobile navigation, the standalone engines, the integrated fixture, and session-scoped reset. Verify that cross-origin resets and requests to organization, assistant, payout and webhook endpoints are rejected.
-4. Render’s Free filesystem is ephemeral, so anonymous SQLite demo records can reset on restart, spin-down, or redeploy. The first request after idle time may wait for a cold start. [Render Free web services](https://render.com/docs/free)
+1. Review staged filenames and content before pushing to GitHub. Keep secrets, local databases, virtual environments, caches and backups outside the release.
+2. Keep the web service on **Free** with the build command from `render.yaml`, `python -B app.py --public-demo` for startup, and `/healthz` for readiness. Render supplies `PORT`. Keep the generated signing key in the service environment, set `FINTRACE_AI_ENABLED=0` and `FINTRACE_SANDBOX_ENABLED=0`, and leave provider credentials unset. [Render health guidance](https://render.com/docs/troubleshooting-deploys)
+3. Verify `/healthz`, desktop and mobile navigation, the standalone engines, replay, the integrated fixture and session-scoped reset after deployment. Verify rejection of cross-origin resets and organization, assistant, payout and webhook requests.
 
-Use the hostname shown by Render in place of the example URL below. The browser script exercises both viewport sizes and creates and resets its own fixture session.
+Render’s Free filesystem is ephemeral. Anonymous SQLite demo records can reset on restart, spin-down or redeploy. The first request after idle time may wait for a cold start. [Render Free web services](https://render.com/docs/free)
+
+The browser script exercises both viewport sizes and creates and resets its own fixture session.
 
 ```powershell
 $env:FINTRACE_BROWSER_PUBLIC = '1'
-node tests/browser_smoke.cjs https://YOUR-SERVICE.onrender.com 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+node tests/browser_smoke.cjs https://fintrace-hg7i.onrender.com 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 ```
 
 The public mode serves fixture workflows only. Its anonymous session cookie is HttpOnly, Secure and SameSite Strict. Sessions expire after two hours, with 400 live sessions and 24 saved runs per session. Render's public instance uses a separate temporary database.
