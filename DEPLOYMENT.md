@@ -5,9 +5,8 @@
 Use Python 3.14 with the pinned packages from `requirements.txt`. The server and the local simulation workflows also work when the optional Isolation Forest runtime cannot load. Keep the real application database out of test commands.
 
 ```powershell
-Set-Location 'C:\Users\Ananthalakshmi N\Downloads\FinTrace_v1\FinTrace'
-$python = 'C:\Users\Ananthalakshmi N\AppData\Local\Programs\Python\Python314\python.exe'
-& $python -m venv .venv-phase3
+# Run from the FinTrace repository root.
+py -3.14 -m venv .venv-phase3
 & .\.venv-phase3\Scripts\python.exe -m pip install -r requirements.txt
 if (-not $env:FINTRACE_SIGNING_KEY) {
     $env:FINTRACE_SIGNING_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
@@ -59,6 +58,9 @@ $cashfreeHeaders = @{
     'x-client-secret' = $env:CASHFREE_PAYOUT_CLIENT_SECRET
     'x-api-version' = '2024-01-01'
 }
+if ($env:CASHFREE_PAYOUT_SIGNATURE) {
+    $cashfreeHeaders['x-cf-signature'] = $env:CASHFREE_PAYOUT_SIGNATURE
+}
 $testId = [Uri]::EscapeDataString($testBeneficiary)
 (Invoke-RestMethod "https://sandbox.cashfree.com/payout/beneficiary?beneficiary_id=$testId" -Headers $cashfreeHeaders -MaximumRedirection 0).beneficiary_status
 ```
@@ -68,6 +70,18 @@ Start or restart the private process from that shell. Use only Cashfree **sandbo
 1. Once the sandbox beneficiary lookup returns `VERIFIED`, restart the same private database. As `finance`, record a 100-paise local invoice for the verified alias and configure provider `CASHFREE_SANDBOX` with the Bank transfer method.
 2. As `requester`, create and submit the 100-paise draft. Allow only `CASHFREE_SANDBOX` and Bank transfer, use a future UTC deadline, and set the debit and fee caps to cover the configured fee and tax. Sign in as `approver` and approve it. The signed mandate freezes the beneficiary mapping. A changed mapping requires renewed approval.
 3. As `finance`, select **Cashfree sandbox** in PayRoute. Compare eligible quotes and execute the authorized payment once. In Transactions, record the resulting state, presence of a provider reference and the outcome of an inquiry. If the submission is pending or uncertain, use Transactions to look up the original transfer or wait for the worker. Localhost polling works without a webhook. [Cashfree transfer status](https://www.cashfree.com/docs/api-reference/payouts/v2/transfers-v2/get-transfer-status-v2)
+
+For a read-only provider confirmation, take the **Submission** UUID from Transactions and reuse the headers from the beneficiary check. FinTrace uses that UUID without hyphens as Cashfree's transfer ID.
+
+```powershell
+$transferId = ([Guid](Read-Host 'Original FinTrace submission UUID')).ToString('N')
+$transfer = Invoke-RestMethod "https://sandbox.cashfree.com/payout/transfers?transfer_id=$transferId" -Headers $cashfreeHeaders -MaximumRedirection 0
+[pscustomobject]@{
+    status = $transfer.status
+    status_code = $transfer.status_code
+    transfer_ref_present = [bool]$transfer.cf_transfer_id
+}
+```
 
 The integration test suite uses isolated mocks. Record live Gemini extraction and tool references, and live Cashfree authorization, submission and inquiry separately in the [traceability matrix](REQUIREMENTS_TRACEABILITY.md). Cashfree’s final success indicates provider-reported delivery. PayReconcile still requires independent beneficiary evidence for its verified credit verdict.
 

@@ -248,6 +248,7 @@ async function checkControls({evaluate, wait, click, change, show, size, layout}
     for (const [name,value] of Object.entries(assumptions)) assert.deepEqual(config[name === "budget" ? "volume_budget" : name],value,name);
     await action('view-experiment', await evaluate('document.querySelector("#ops-sim [data-ops=view-experiment]").dataset.id'));
     await download('#ops-sim [data-ops=export-experiment]','fintrace-experiment','"shared_outage"');
+    await wait('document.querySelector("#ops-sim [data-ops=export-experiment]:enabled") !== null', 'workspace refresh after experiment export');
     await finalizeConditionalControls(width, id, invoice);
     await layout(width);
     console.log('Individual controls at width ' + width + ': policy, beneficiary, invoice, agent, revisions, filters, ranking, recovery, CSV upload/preview/mapping/export, exception workflow, and historical PaySim overrides passed.');
