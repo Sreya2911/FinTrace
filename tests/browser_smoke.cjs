@@ -13,8 +13,8 @@ const privateChecks = process.env.FINTRACE_BROWSER_V2_PASSWORD || process.env.FI
 const localPreview = target && target.protocol === 'http:' && target.hostname === '127.0.0.1';
 const hostedPreview = target && target.protocol === 'https:' && publicMode && !privateChecks;
 
-async function waitFor(check, label) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+async function waitFor(check, label, attempts = 100) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const result = await check();
     if (result) return result;
     await sleep(100);
@@ -356,7 +356,7 @@ async function main() {
         if (error.code !== 'ENOENT') throw error;
         return null;
       }
-    }, stage);
+    }, stage, 300);
     const port = Number(portFile.split(/\r?\n/, 1)[0]);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid DevTools port');
 
