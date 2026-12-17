@@ -145,6 +145,6 @@ jobs:
             exit 1
           fi
           chrome=$(command -v google-chrome)
-          timeout 5s "$chrome" --version
+          echo "Chromium executable: $chrome"
           node tests/browser_smoke.cjs http://127.0.0.1:8011 "$chrome"
           PYTHONPATH=tests python -B -m unittest -v test_phase3.BoundaryTests.test_public_demo_http_cookie_origin_reset_and_isolation
