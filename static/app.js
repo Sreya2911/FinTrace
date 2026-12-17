@@ -47,7 +47,55 @@ let lastRun = null;
 let lastRecon = null;
 let historyRows = [];
 const pendingStorage = 'fintrace.pendingSimulationKeys';
+const bindingStorage = 'fintrace.publicSessionBinding';
 let pendingKeys = {};
+let publicBinding = null;
+let publicSessionGeneration = 0;
+let publicSessionLost = false;
+const recoveryMessage = 'Demo session expired or was lost. Reset this demo session or reload, then submit a new run explicitly.';
+
+function clearPublicRecords() {
+  publicSessionGeneration++;
+  pendingKeys = {};
+  try { sessionStorage.removeItem(pendingStorage); } catch { /* Storage is optional. */ }
+  lastRun = lastRecon = null;
+  historyRows = [];
+  $('sim-result').textContent = '';
+  $('replay-result').textContent = 'Run a synthetic fixture to inspect historical replay.';
+  $('history-result').textContent = 'No saved runs yet.';
+  $('recon-result').textContent = '';
+}
+
+function losePublicSession() {
+  clearPublicRecords();
+  publicSessionLost = true;
+}
+
+function adoptPublicSession(session) {
+  try {
+    if (!session.resumed || sessionStorage.getItem(bindingStorage) !== session.binding) clearPublicRecords();
+    sessionStorage.setItem(bindingStorage, session.binding);
+  } catch {
+    clearPublicRecords();
+  }
+  publicBinding = session.binding;
+  publicSessionLost = false;
+  try { localStorage.setItem(bindingStorage, publicBinding); } catch { /* The server still checks the binding. */ }
+}
+
+function syncPublicSession() {
+  if (!publicBinding || publicSessionLost) return;
+  let current;
+  try { current = localStorage.getItem(bindingStorage); } catch { return; }
+  if (current && current !== publicBinding) {
+    losePublicSession();
+    error(Error(recoveryMessage));
+  }
+}
+
+window.addEventListener('storage', event => {
+  if (event.key === bindingStorage) syncPublicSession();
+});
 try {
   pendingKeys = JSON.parse(sessionStorage.getItem(pendingStorage) || '{}') || {};
 } catch {
@@ -65,10 +113,28 @@ function rememberPending(payload, key) {
 }
 
 async function api(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-  });
+  const scoped = config?.public_demo && ['/api/simulate', '/api/history'].includes(path);
+  if (scoped) {
+    syncPublicSession();
+    if (publicSessionLost) throw Error(recoveryMessage);
+  }
+  const generation = publicSessionGeneration;
+  const headers = {};
+  if (scoped) headers['X-FinTrace-Demo-Binding'] = publicBinding;
+  const options = {headers};
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    Object.assign(options, {method: 'POST', body: JSON.stringify(body)});
+  }
+  const response = await fetch(path, options);
   const data = await response.json();
+  if (scoped) syncPublicSession();
+  if (scoped && publicSessionLost) throw Error(recoveryMessage);
+  if (scoped && generation !== publicSessionGeneration) throw Error('The demo session changed while the request was in progress.');
+  if (scoped && response.status === 401) {
+    losePublicSession();
+    throw Error(recoveryMessage);
+  }
   if (!response.ok) {
     const failure = Error(data.error || 'Request failed');
     failure.status = response.status;
@@ -78,6 +144,7 @@ async function api(path, body) {
 }
 
 async function submitSimulation(data) {
+  if (publicSessionLost) throw Error(recoveryMessage);
   const payload = JSON.stringify(data);
   const key = pendingKeys[payload] || crypto.randomUUID();
   rememberPending(payload, key);
@@ -368,15 +435,9 @@ $('reset-public')?.addEventListener('click', async () => {
   const button = $('reset-public');
   button.disabled = true;
   try {
-    await api('/api/public-demo/reset', {});
-    pendingKeys = {};
-    sessionStorage.removeItem(pendingStorage);
-    lastRun = lastRecon = null;
-    historyRows = [];
-    $('sim-result').textContent = '';
-    $('replay-result').textContent = 'Run a synthetic fixture to inspect historical replay.';
-    $('history-result').textContent = 'No saved runs yet.';
-    $('recon-result').textContent = '';
+    const session = await api('/api/public-demo/reset', {});
+    adoptPublicSession(session);
+    error(null);
     $('sim-form').reset();
     describeScenario();
     goto('overview');
@@ -436,7 +497,8 @@ async function init() {
       $(identifier + '-file').disabled = true;
       $(identifier + '-csv').readOnly = true;
     }
-    await api('/api/public-demo/session', {});
+    const session = await api('/api/public-demo/session', {});
+    adoptPublicSession(session);
     openPage(location.hash.slice(1));
   }
   $('scenario').innerHTML = Object.entries(config.scenarios).map(([key, label]) => (
