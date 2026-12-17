@@ -22,7 +22,8 @@ from cashfree_sandbox import CODE, ENDPOINT, HOST, CashfreeSandbox, authenticate
 from fintrace_assistant import EXTRACTION, Gemini, ask, execute_tool, extract, redacted_instruction
 from integration_http import UpstreamError, request_json
 from ops_api import dispatch, seed_demo
-from ops_store import Problem, authenticate, timestamp, token_for, transaction, utcnow
+from ops_store import Problem, authenticate, provision, timestamp, token_for, transaction, utcnow
+from payout_governance import DEFAULT_POLICY
 from payout_polling import expire_unused, poll_once, receive_webhook
 from payout_routing import execute_payment
 
@@ -142,6 +143,67 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(Problem):
             execute_tool(self.path, SIGNING_KEY, self.auth["finance"], "explain_authorization", {"payment_id": item, "org": 99})
         self.assertEqual(self.details(item)["state"], "authorized")
+
+    def test_populated_history_is_scoped_and_read_only(self):
+        primary = self.create()
+        with transaction(self.path, write=True) as conn:
+            for slug, username, role in (
+                ("synthetic-demo", "requester-two", "requester"),
+                ("synthetic-other", "other-requester", "requester"),
+                ("synthetic-other", "other-finance", "finance"),
+            ):
+                org = provision(conn, slug, username, role, PASSWORD)
+                user = conn.execute("SELECT id FROM users WHERE org=? AND username=?", (org, username)).fetchone()
+                self.auth[username] = "Bearer " + token_for(conn, org, user["id"])
+
+        self.api("other-finance", "policies", DEFAULT_POLICY)
+        beneficiary = self.api("other-finance", "beneficiaries",
+                               {"name": "Other Synthetic Supplier", "account_alias": "other-supplier"})["id"]
+        self.api("other-finance", f"beneficiaries/{beneficiary}/verify", {})
+        other_invoice = self.api("other-finance", "invoices",
+                                 {"beneficiary": beneficiary, "reference": "OTHER-001", "total": 100000})["id"]
+        beneficiary = self.api("finance", "context")["beneficiaries"][0]["id"]
+        invoice = self.api("finance", "invoices",
+                           {"beneficiary": beneficiary, "reference": "SECOND-001", "total": 10000})["id"]
+
+        def draft(role, invoice_id, amount):
+            return self.api(role, "payments", {"invoice_id": invoice_id, "amount": amount,
+                            "max_debit": amount + 500, "max_fees": 500,
+                            "deadline": (utcnow() + timedelta(hours=24)).isoformat(),
+                            "providers": ["A"], "methods": ["bank_transfer"], "request_key": role})
+
+        second = draft("requester-two", invoice, 10000)
+        other = draft("other-requester", other_invoice, 100000)
+        cases = [("requester", [{"id": primary, "state": "authorized", "amount": 100000,
+                                 "reconciliation_state": "pending_evidence"}]),
+                 ("requester-two", [{"id": second["id"], "state": "draft", "amount": 10000,
+                                     "reconciliation_state": "pending_evidence"}]),
+                 ("other-requester", [{"id": other["id"], "state": "draft", "amount": 100000,
+                                       "reconciliation_state": "pending_evidence"}])]
+
+        def snapshot():
+            with transaction(self.path) as conn:
+                return {table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]
+                        for table in ("payments", "mandates", "attempts", "payout_audit")}
+
+        before = snapshot()
+        for role, records in cases:
+            with self.subTest(role=role):
+                evidence = [f"payment:{row['id']}" for row in records]
+                transport = unittest.mock.Mock()
+                transport.call.side_effect = [
+                    [{"functionCall": {"name": "transaction_history", "args": {}}}],
+                    [{"text": "Synthetic summary from the tool."}],
+                ]
+                result = ask(self.path, SIGNING_KEY, self.auth[role],
+                             {"instruction": "Show recent transaction history."}, client=transport)
+                function_response = transport.call.call_args.args[0][-1]["parts"][0]["functionResponse"]
+                self.assertEqual(function_response, {"name": "transaction_history",
+                    "response": {"kind": "recorded_history", "records": records, "evidence": evidence}})
+                self.assertTrue(result["grounded"])
+                self.assertEqual(result["evidence"], evidence)
+        self.assertEqual(snapshot(), before)
+
 
     def test_gemini_failure_is_explicit_and_missing_key_keeps_manual_workflow(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": "", "FINTRACE_AI_ENABLED": "1"}):
@@ -339,8 +401,6 @@ class BoundaryTests(unittest.TestCase):
     def test_public_demo_http_cookie_origin_reset_and_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "private-public-test.db")
-            with transaction(path) as conn:
-                public_demo.install(conn)
             old = app.DB
             app.DB = path
 
@@ -358,8 +418,9 @@ class BoundaryTests(unittest.TestCase):
                     worker = threading.Thread(target=server.serve_forever)
                     worker.start()
                     try:
-                        def fetch(route, payload=None, cookie=None, origin=base):
+                        def fetch(route, payload=None, cookie=None, origin=base, binding=""):
                             headers = {"Origin": origin, "Cookie": cookie or "", "Content-Type": "application/json"}
+                            headers["X-FinTrace-Demo-Binding"] = binding
                             req = Request(base + route, data=None if payload is None else json.dumps(payload).encode(), headers=headers)
                             with urlopen(req, timeout=5) as result:
                                 return json.load(result), result.headers
@@ -368,29 +429,84 @@ class BoundaryTests(unittest.TestCase):
                                 fetch(route, payload, **kwargs)
                             with error.exception as response:
                                 self.assertEqual(response.code, status)
-                        a = fetch("/api/public-demo/session", {})[1]["Set-Cookie"]
-                        b = fetch("/api/public-demo/session", {})[1]["Set-Cookie"]
+                        denied("/healthz", None, 503)
+                        self.assertFalse(path.exists())
+                        with transaction(path) as conn:
+                            public_demo.install(conn)
+                        self.assertEqual(fetch("/healthz")[0]["status"], "ok")
+                        a_session, a_headers = fetch("/api/public-demo/session", {})
+                        b_session, b_headers = fetch("/api/public-demo/session", {})
+                        a, b = a_headers["Set-Cookie"], b_headers["Set-Cookie"]
                         self.assertIn("HttpOnly; SameSite=Strict; Secure", a)
                         a, b = (val.split(";")[0] for val in (a, b))
                         payload = {"scenario": "late", "amount": 100000, "max_debit": 102000, "deadline": 24,
                                    "request_key": "scoped"}
-                        fetch("/api/simulate", payload, a)
-                        self.assertEqual(len(fetch("/api/history", cookie=a)[0]), 1)
-                        self.assertEqual(fetch("/api/history", cookie=b)[0], [])
+                        a_binding, b_binding = a_session["binding"], b_session["binding"]
+                        self.assertNotIn(a.split("=", 1)[1], a_binding)
+                        denied("/api/simulate", payload, 401, cookie=a)
+                        denied("/api/simulate", payload, 401, cookie=a, binding=a.split("=", 1)[1])
+                        self.assertFalse(fetch("/api/simulate", payload, a, binding=a_binding)[0]["reused"])
+                        self.assertTrue(fetch("/api/simulate", payload, a, binding=a_binding)[0]["reused"])
+                        self.assertEqual(len(fetch("/api/history", cookie=a, binding=a_binding)[0]), 1)
+                        self.assertEqual(fetch("/api/history", cookie=b, binding=b_binding)[0], [])
                         denied("/api/v2/assistant/ask", {"instruction": "pay"}, 403, cookie=a)
                         denied("/api/v2/payments/1/execute", {}, 403, cookie=a)
                         denied("/api/v2/policies", {}, 403, cookie=a)
                         denied("/api/webhooks/cashfree", {}, 403)
                         denied("/api/public-demo/reset", {}, 403, cookie=a, origin="https://foreign.invalid")
-                        new = fetch("/api/public-demo/reset", {}, a)[1]["Set-Cookie"].split(";")[0]
-                        self.assertEqual(fetch("/api/history", cookie=new)[0], [])
-                        denied("/api/history", None, 401, cookie=a)
+                        reset, headers = fetch("/api/public-demo/reset", {}, a)
+                        new = headers["Set-Cookie"].split(";")[0]
+                        # Tabs share the new cookie, but the retry still carries the old binding.
+                        denied("/api/simulate", payload, 401, cookie=new, binding=a_binding)
+                        denied("/api/history", None, 401, cookie=new, binding=a_binding)
+                        denied("/api/history", None, 401, cookie=a, binding=a_binding)
+                        self.assertEqual(fetch("/api/history", cookie=new, binding=reset["binding"])[0], [])
+                        self.assertFalse(fetch("/api/simulate", payload, new, binding=reset["binding"])[0]["reused"])
                         self.assertEqual(fetch("/healthz")[0]["status"], "ok")
+                        with transaction(path, write=True) as conn:
+                            conn.execute("DROP TABLE public_runs")
+                        denied("/healthz", None, 503)
                     finally:
                         server.shutdown()
                         worker.join()
             finally:
                 app.DB = old
+
+    def test_public_session_expiry_quota_and_request_key_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "public-sessions.db")
+            with transaction(path) as conn:
+                public_demo.install(conn)
+            with patch.object(public_demo, "MAX_SESSIONS", 2), patch.object(public_demo, "MAX_RUNS", 1):
+                first = public_demo.begin(path)
+                second = public_demo.begin(path)
+                with self.assertRaises(Problem) as full:
+                    public_demo.begin(path)
+                self.assertEqual(full.exception.status, 429)
+                data = {"scenario": "late", "amount": 100000, "max_debit": 102000, "deadline": 24,
+                        "request_key": "same-key"}
+                for token in (first, second):
+                    result = public_demo.simulate_run(path, token, data, app.simulate, app.REQUEST_KEY)
+                    self.assertFalse(result["reused"])
+                    self.assertEqual(result["run_id"], 1)
+                self.assertTrue(public_demo.simulate_run(path, first, data, app.simulate, app.REQUEST_KEY)["reused"])
+                with self.assertRaises(Problem) as quota:
+                    public_demo.simulate_run(path, first, {**data, "request_key": "another"},
+                                             app.simulate, app.REQUEST_KEY)
+                self.assertEqual(quota.exception.status, 429)
+                first = public_demo.begin(path, first, reset=True)
+                self.assertEqual(public_demo.history(path, first), [])
+                self.assertEqual(len(public_demo.history(path, second)), 1)
+                with patch.object(public_demo, "timestamp", return_value="9999-01-01T00:00:00+00:00"):
+                    with self.assertRaises(Problem) as expired:
+                        public_demo.history(path, second)
+                    self.assertEqual(expired.exception.status, 401)
+                    replacement = public_demo.begin(path, second)
+                self.assertNotEqual(replacement, second)
+                with transaction(path) as conn:
+                    self.assertEqual(conn.execute("SELECT COUNT(*) FROM public_runs").fetchone()[0], 0)
+                self.assertEqual(public_demo.history(path, replacement), [])
+
 
     def test_synthetic_labels_and_metric_math_without_native_runtime(self):
         self.assertEqual(generate(200, 42, .1), generate(200, 42, .1))

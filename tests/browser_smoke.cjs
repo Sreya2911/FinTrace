@@ -12,12 +12,9 @@ const publicMode = process.env.FINTRACE_BROWSER_PUBLIC === '1';
 const privateChecks = process.env.FINTRACE_BROWSER_V2_PASSWORD || process.env.FINTRACE_CONTROL_CLOSURE === '1';
 const localPreview = target && target.protocol === 'http:' && target.hostname === '127.0.0.1';
 const hostedPreview = target && target.protocol === 'https:' && publicMode && !privateChecks;
-if (!chromium || !(localPreview || hostedPreview) || target.username || target.password) {
-  throw Error('Use a loopback preview or enable FINTRACE_BROWSER_PUBLIC=1 for an HTTPS demo without private checks.');
-}
 
-async function waitFor(check, label) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+async function waitFor(check, label, attempts = 100) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const result = await check();
     if (result) return result;
     await sleep(100);
@@ -25,12 +22,25 @@ async function waitFor(check, label) {
   throw Error(label + ' timed out');
 }
 
+function within(operation, milliseconds, label) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error(label + ' timed out')), milliseconds);
+  });
+  return Promise.race([operation, deadline]).finally(() => clearTimeout(timer));
+}
+
 async function connect(debuggerUrl) {
   const socket = new WebSocket(debuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, {once: true});
-    socket.addEventListener('error', reject, {once: true});
-  });
+  try {
+    await within(new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, {once: true});
+      socket.addEventListener('error', () => reject(Error('DevTools WebSocket could not connect')), {once: true});
+    }), 4000, 'WebSocket handshake');
+  } catch (error) {
+    socket.close();
+    throw error;
+  }
   let nextId = 0;
   const pending = new Map();
   socket.addEventListener('message', ({data}) => {
@@ -43,8 +53,16 @@ async function connect(debuggerUrl) {
     else request.resolve(message.result);
   });
   return {
-    close: () => socket.close(),
+    close: () => {
+      for (const request of pending.values()) {
+        clearTimeout(request.timer);
+        request.reject(Error('DevTools connection closed'));
+      }
+      pending.clear();
+      socket.close();
+    },
     send(method, params = {}) {
+      if (socket.readyState !== WebSocket.OPEN) return Promise.reject(Error('DevTools connection closed'));
       return new Promise((resolve, reject) => {
         const id = ++nextId;
         const timer = setTimeout(() => {
@@ -149,6 +167,41 @@ async function verify(page) {
   await menuHistory();
   console.log('Narrow 390×844: unknown, failover, standalone engines, provenance, history and viewport fit passed.');
   if (publicMode) {
+    if (localPreview) {
+      const oldBinding = await evaluate('publicBinding');
+      const reply = await page.send('Runtime.evaluate', {
+        expression: 'window.resetTab = window.open("", "_blank"); if (window.resetTab) {'
+          + 'window.resetTab.sessionStorage.removeItem(bindingStorage); window.resetTab.location = location.origin; }'
+          + ' Boolean(window.resetTab)',
+        userGesture: true, returnByValue: true
+      });
+      assert.equal(reply.result.value, true, 'Opened a second tab using the same browser profile');
+      try {
+        await wait('window.resetTab.document.querySelector("#public-controls")?.hidden === false'
+          + ' && Boolean(window.resetTab.sessionStorage.getItem(bindingStorage))', 'second tab session');
+        await evaluate('window.resetTab.document.querySelector("#reset-public").click()');
+        await wait('publicSessionLost && !document.querySelector("#sim-result").textContent', 'other-tab reset invalidates stale UI');
+        const stale = await page.send('Runtime.evaluate', {
+          expression: 'fetch("/api/simulate", {method:"POST", headers:{"Content-Type":"application/json",'
+            + '"X-FinTrace-Demo-Binding":' + JSON.stringify(oldBinding) + '},body:JSON.stringify({scenario:"late",'
+            + 'amount:100000,max_debit:102000,deadline:24,request_key:"stale-tab"})}).then(response => response.status)',
+          awaitPromise: true, returnByValue: true
+        });
+        assert.equal(stale.result.value, 401, 'Replacement cookie cannot authorize the stale binding');
+      } finally {
+        await evaluate('window.resetTab.close()');
+      }
+      await show('overview');
+      await click('#reset-public');
+      await wait('!publicSessionLost && !document.querySelector("#reset-public").disabled', 'resume after cross-tab reset');
+      console.log('Cross-tab reset discarded stale UI and rejected the stale request on the server.');
+    }
+    await page.send('Network.clearBrowserCookies');
+    await show('overview');
+    await run();
+    await wait('document.querySelector("#error").textContent.includes("Reset this demo session")', 'lost session notice');
+    assert.equal(await evaluate('document.querySelector("#sim-result").textContent'), '');
+    assert.equal(await evaluate('sessionStorage.getItem("fintrace.pendingSimulationKeys")'), null);
     for (const width of [1440, 390]) {
       await size(width, 844);
       await show('overview');
@@ -250,40 +303,119 @@ async function verify(page) {
 }
 
 async function main() {
+  if (!chromium || !(localPreview || hostedPreview) || target.username || target.password) {
+    throw Error('Use a loopback preview or enable FINTRACE_BROWSER_PUBLIC=1 for an HTTPS demo without private checks.');
+  }
+  const started = performance.now();
   const tempRoot = await realpath(tmpdir());
   const profile = await realpath(await mkdtemp(join(tempRoot, 'fintrace-chromium-')));
   if (dirname(profile) !== tempRoot || !basename(profile).startsWith('fintrace-chromium-')) {
     throw Error('Unexpected temporary browser profile path');
   }
-  const child = spawn(chromium, [
-    '--headless', '--disable-background-networking', '--no-first-run',
-    '--no-default-browser-check', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, 'about:blank'
-  ], {windowsHide: true, stdio: 'ignore'});
-  let launchError;
-  child.once('error', error => { launchError = error; });
+  let stage = 'Chromium spawn';
+  let executable = chromium;
+  let version = 'unavailable';
+  let child;
   let page;
+  let exited;
+  let launchError;
+  const diagnostics = [];
   try {
-    const portFile = await waitFor(async () => {
-      if (launchError || child.exitCode !== null) throw launchError || Error('Chromium exited early');
-      return readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => null);
-    }, 'Chromium launch');
-    const port = portFile.split(/\r?\n/)[0];
-    const tabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(response => response.json());
-    page = await connect(tabs.find(tab => tab.type === 'page').webSocketDebuggerUrl);
-    await verify(page);
-  } finally {
-    page?.close();
-    if (child.exitCode === null) {
-      const exited = new Promise(resolve => child.once('exit', resolve));
-      child.kill();
-      await exited;
+    executable = await realpath(chromium);
+    console.log('Chromium executable: ' + executable.replace(/[\r\n]/g, ''));
+    child = spawn(executable, [
+      '--headless', '--disable-background-networking', '--no-first-run',
+      '--no-default-browser-check', '--remote-debugging-port=0',
+      '--user-data-dir=' + profile, 'about:blank'
+    ], {windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']});
+    exited = new Promise(resolve => child.once('close', resolve));
+    child.on('error', error => { launchError = error; });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', chunk => {
+        // Retain only known diagnostic phrases. Browser output can include URLs and profile paths.
+        const patterns = /DevTools listening|sandbox|zygote|crashpad|permission denied|shared memory|address already in use|failed to move to new namespace|ERROR:[a-z_]+\.cc:\d+/gi;
+        for (const match of String(chunk).matchAll(patterns)) {
+          diagnostics.push(match[0]);
+          if (diagnostics.length > 20) diagnostics.shift();
+        }
+      });
     }
-    await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
+    await within(new Promise((resolve, reject) => {
+      child.once('spawn', resolve);
+      child.once('error', reject);
+    }), 3000, stage);
+
+    stage = 'DevToolsActivePort discovery';
+    const portFile = await waitFor(async () => {
+      if (launchError || child.exitCode !== null || child.signalCode) {
+        throw launchError || Error('Chromium exited before writing DevToolsActivePort');
+      }
+      try {
+        return await readFile(join(profile, 'DevToolsActivePort'), 'utf8') || null;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      }
+    }, stage, 300);
+    const port = Number(portFile.split(/\r?\n/, 1)[0]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid DevTools port');
+
+    stage = 'DevTools HTTP connection';
+    const endpoint = 'http://127.0.0.1:' + port;
+    const signal = AbortSignal.timeout(4000);
+    const get = async path => {
+      const response = await fetch(endpoint + path, {signal});
+      if (!response.ok) throw Error('DevTools HTTP ' + response.status);
+      return response.json();
+    };
+    const [info, tabs] = await Promise.all([get('/json/version'), get('/json/list')]);
+    version = /^[\w ./-]{1,100}$/.test(info.Browser) ? info.Browser : 'unavailable';
+    const tab = tabs.find(tab => tab.type === 'page');
+    if (!tab?.webSocketDebuggerUrl) throw Error('DevTools reported no page target');
+
+    stage = 'WebSocket connection';
+    page = await connect(tab.webSocketDebuggerUrl);
+    stage = 'Application assertions';
+    await within(verify(page), 120000, stage);
+  } catch (error) {
+    throw Error(stage + ': ' + error.message, {cause: error});
+  } finally {
+    await cleanupBrowser(page, async () => {
+      if (child?.pid && child.exitCode === null && !child.signalCode) {
+        child.kill();
+        try {
+          await within(exited, 3000, 'Chromium shutdown');
+        } catch {
+          child.kill('SIGKILL');
+          await within(exited, 3000, 'Chromium forced shutdown');
+        }
+      }
+    }, async () => {
+      console.log('Chromium summary: ' + JSON.stringify({
+        stage, version, elapsedMs: Math.round(performance.now() - started),
+        exitCode: child?.exitCode ?? null, signal: child?.signalCode ?? null, diagnostics
+      }));
+      await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
+    });
   }
 }
 
-main().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+async function cleanupBrowser(page, stop, removeProfile) {
+  try {
+    page?.close();
+  } finally {
+    try {
+      await stop();
+    } finally {
+      await removeProfile();
+    }
+  }
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+module.exports = {cleanupBrowser};

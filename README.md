@@ -6,7 +6,7 @@ FinTrace models outbound supplier payments from authorization through routing an
 
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black) ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white) ![Render](https://img.shields.io/badge/Render-000000?logo=render&logoColor=white)
 
-[![Release](https://img.shields.io/badge/Release-v1.0.0-2ea44f?style=flat-square)](https://github.com/Sreya2911/FinTrace/releases/tag/v1.0.0)
+[![Foundational release](https://img.shields.io/badge/Foundational-v1.0.0-2ea44f?style=flat-square)](https://github.com/Sreya2911/FinTrace/releases/tag/v1.0.0)
 
 [![Main CI](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml?query=branch%3Amain) [![Develop CI](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Sreya2911/FinTrace/actions/workflows/ci.yml?query=branch%3Adevelop)
 
@@ -14,7 +14,7 @@ FinTrace models outbound supplier payments from authorization through routing an
 
 ![FinTrace overview showing matched amounts and a missed settlement deadline](docs/readme-images/overview.png)
 
-The public demo uses synthetic fixtures in isolated browser sessions. Free Render instances can take time to wake from idle. Anonymous SQLite history can reset on restart or redeploy.
+The public demo uses synthetic fixtures in isolated browser sessions. Free Render instances can take time to wake from idle. Anonymous SQLite history can reset on restart or redeploy. If an open page loses its session, reset or reload the demo before explicitly starting a new run.
 
 ## Core modules
 
@@ -83,7 +83,7 @@ Captured with Chromium using an isolated synthetic database. Each image is a 192
 
 ## Private AI and anomaly review
 
-- **Gemini live verified locally.** The operator verified `gemini-3.5-flash-lite` authentication, structured extraction, and an application-aware function call using the transaction-history tool. That tool returned an empty history. FinTrace defines eight scoped backend tools, redacts instructions, and requires human review before draft submission.
+- **Gemini live verified locally.** The operator verified gemini-3.5-flash-lite authentication, structured extraction, and application-aware function calling. Populated transaction-history retrieval was subsequently verified through genuine Gemini API calls for two requesters and a finance identity, using disposable synthetic records. Exact tool payloads, structured evidence references, access isolation, and preservation of payment state were verified. All three generated responses were manually reviewed. FinTrace defines eight scoped backend tools, redacts instructions, and requires human review before draft submission.
 - **Isolation Forest evaluated on Render Linux.** Scikit-learn 1.10.0 used 1,800 training, 600 calibration and 1,000 held-out synthetic observations. Features are amount, fees, delivery delay and 24-hour transaction count. Precision was **34.83%**, recall **59.05%**, and F1 **43.82%**. The model recorded 62 true positives, 779 true negatives, 116 false positives and 43 false negatives. The build logged 158.89 ms for fit, calibration and evaluation. Flags are weak manual review signals, independent of financial verdicts. [Full evaluation](BENCHMARKS.md#isolation-forest-evaluation)
 - **Cashfree Payouts V2 sandbox implemented and mock-tested.** Live sandbox verification is pending. The public deployment denies external AI, external payouts and webhook operations.
 

@@ -2,6 +2,7 @@
 from datetime import timedelta
 from http.cookies import CookieError, SimpleCookie
 import json
+from hmac import compare_digest
 import secrets
 
 from ops_store import Problem, canonical, digest, timestamp, transaction, utcnow
@@ -24,6 +25,18 @@ def cookie_token(header):
 
 def cookie_value(token):
     return f"{COOKIE}={token}; Path=/; Max-Age=7200; HttpOnly; SameSite=Strict; Secure"
+
+
+def session_binding(token):
+    # This identifier can detect a changed cookie but cannot authenticate a request.
+    return digest("fintrace-public-binding:" + token)
+
+
+def bound_token(cookie, binding):
+    token = cookie_token(cookie)
+    if not token or not binding or not binding.isascii() or not compare_digest(session_binding(token), binding):
+        raise Problem("Public demo session changed. Start a fresh demo session.", 401)
+    return token
 
 
 def install(conn):
